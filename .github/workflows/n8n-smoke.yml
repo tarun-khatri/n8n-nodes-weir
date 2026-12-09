@@ -64,7 +64,8 @@ jobs:
       - name: n8n registered the nodes and the credential
         if: always()
         run: |
-          FOUND=$(docker exec n8n sh -c 'find / -xdev -path "*/types/nodes.json" -not -path "*/node_modules/*" 2>/dev/null')
+          # find exits non-zero on folders it cannot read; that must not end the step.
+          FOUND=$(docker exec n8n sh -c 'find / -xdev -path "*/types/nodes.json" -not -path "*/node_modules/*" 2>/dev/null; true')
           echo "Node lists found:"; echo "$FOUND"
           NODES_FILE=$(echo "$FOUND" | grep '/.cache/n8n/public/types/nodes.json' | head -1)
           [ -n "$NODES_FILE" ] || NODES_FILE=$(echo "$FOUND" | head -1)
