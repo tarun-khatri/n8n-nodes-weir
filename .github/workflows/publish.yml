@@ -4,7 +4,8 @@
 # Follows the publish.yml that `n8n-node release --init-workflow` generates, with a manual trigger:
 # run it from the Actions tab ("Publish" > "Run workflow") after bumping the version in
 # package.json and adding a CHANGELOG entry. CI rehearses it on every push (same Node and npm,
-# lint, build, `npm publish --dry-run`) and loads the packed package into n8n.
+# lint, build, `npm publish --dry-run`). Run the manual "n8n smoke test" workflow first: it loads
+# the packed package into the latest n8n.
 #
 # Authentication:
 #   First release: npm's docs add a trusted publisher from the package's settings page, which

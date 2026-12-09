@@ -1,0 +1,110 @@
+# Loads the packed package into the latest official n8n Docker image the way n8n's own installer
+# does (.github/n8n-smoke-install.sh), restarts n8n, and checks that n8n registered the Weir node,
+# the Weir Trigger and the Weir API credential. Manual, not part of CI: n8n:latest changes under it.
+#
+# Run it from the Actions tab ("n8n smoke test" > "Run workflow") before every release.
+
+name: n8n smoke test
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  n8n:
+    name: Loads in n8n
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 'lts/*'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: 'npm ci'
+
+      - name: Build and pack
+        run: |
+          npm run build
+          mkdir -p "$RUNNER_TEMP/pkg"
+          npm pack --pack-destination "$RUNNER_TEMP/pkg"
+          ls -la "$RUNNER_TEMP/pkg"
+
+      - name: Start n8n
+        run: |
+          docker run -d --name n8n -p 5678:5678 \
+            -e N8N_DIAGNOSTICS_ENABLED=false \
+            -e N8N_COMMUNITY_PACKAGES_ALLOW_TOOL_USAGE=true \
+            -v "$RUNNER_TEMP/pkg":/pkg:ro \
+            docker.n8n.io/n8nio/n8n:latest
+          sh .github/n8n-wait-ready.sh 1
+          docker exec n8n n8n --version
+
+      # A bare `npm i` would also install the n8n-workflow peer dependency, whose native modules
+      # cannot build in the n8n image. n8n's installer strips peers first, so this does the same.
+      - name: Install the package as a community node
+        run: |
+          TGZ=$(basename "$(ls "$RUNNER_TEMP"/pkg/n8n-nodes-weir-*.tgz)")
+          docker cp .github/n8n-smoke-install.sh n8n:/tmp/n8n-smoke-install.sh
+          docker exec n8n sh /tmp/n8n-smoke-install.sh "/pkg/$TGZ"
+          docker exec n8n date +%s > "$RUNNER_TEMP/restart-marker"
+          docker restart n8n
+          sh .github/n8n-wait-ready.sh 2
+
+      # n8n writes the node and credential lists the editor reads into its static cache at startup.
+      # A community node is only listed there if n8n loaded its code. /types/nodes.json over HTTP
+      # needs a signed-in session, so the files are read from inside the container.
+      - name: n8n registered the nodes and the credential
+        if: always()
+        run: |
+          FOUND=$(docker exec n8n sh -c 'find / -xdev -path "*/types/nodes.json" -not -path "*/node_modules/*" 2>/dev/null')
+          echo "Node lists found:"; echo "$FOUND"
+          NODES_FILE=$(echo "$FOUND" | grep '/.cache/n8n/public/types/nodes.json' | head -1)
+          [ -n "$NODES_FILE" ] || NODES_FILE=$(echo "$FOUND" | head -1)
+          [ -n "$NODES_FILE" ] || { echo '::error::No node list found in the container'; exit 1; }
+          CREDS_FILE="$(dirname "$NODES_FILE")/credentials.json"
+          docker exec n8n cat "$NODES_FILE" > "$RUNNER_TEMP/nodes.json"
+          docker exec n8n cat "$CREDS_FILE" > "$RUNNER_TEMP/credentials.json"
+          MTIME=$(docker exec n8n stat -c %Y "$NODES_FILE")
+          MARK=$(cat "$RUNNER_TEMP/restart-marker" 2>/dev/null || echo 0)
+          echo "$NODES_FILE written at $MTIME; restart at $MARK"
+          # Accept either a list of descriptions or an object of them.
+          NODES=$(jq -r '(if type == "array" then . else [.[]] end) | .[] | objects | .name // empty' "$RUNNER_TEMP/nodes.json")
+          CREDS=$(jq -r '(if type == "array" then . else [.[]] end) | .[] | objects | .name // empty' "$RUNNER_TEMP/credentials.json")
+          echo "n8n lists $(echo "$NODES" | wc -l) node types and $(echo "$CREDS" | wc -l) credential types."
+          echo "Weir entries:"; echo "$NODES" | grep '^n8n-nodes-weir\.' || true; echo "$CREDS" | grep -x 'weirApi' || true
+          FAIL=0
+          [ "$MTIME" -ge "$MARK" ] || { echo '::error::The node list is older than the restart'; FAIL=1; }
+          echo "$NODES" | grep -qx 'n8n-nodes-weir.weir' || { echo '::error::Weir node not registered'; FAIL=1; }
+          echo "$NODES" | grep -qx 'n8n-nodes-weir.weirTrigger' || { echo '::error::Weir Trigger not registered'; FAIL=1; }
+          echo "$CREDS" | grep -qx 'weirApi' || { echo '::error::Weir API credential not registered'; FAIL=1; }
+          [ "$FAIL" -eq 0 ] && echo 'OK: n8n registered the Weir node, the Weir Trigger and the Weir API credential.'
+          exit "$FAIL"
+
+      # Informational. With no credential set, the Weir node should stop asking for one.
+      # A second n8n process in the container needs its own task-broker port (the server holds 5679).
+      - name: Run a workflow with the Weir node (informational)
+        if: always()
+        continue-on-error: true
+        run: |
+          docker cp .github/n8n-smoke-workflow.json n8n:/tmp/weir-smoke.json
+          docker exec n8n n8n import:workflow --input=/tmp/weir-smoke.json || true
+          docker exec -e N8N_RUNNERS_BROKER_PORT=5690 n8n n8n execute --id weirSmokeTest001 > "$RUNNER_TEMP/execute.txt" 2>&1 || true
+          cat "$RUNNER_TEMP/execute.txt"
+          if grep -qi 'unrecognized node type' "$RUNNER_TEMP/execute.txt"; then echo '::warning::n8n execute did not know the Weir node'; fi
+          if grep -qi 'credential' "$RUNNER_TEMP/execute.txt"; then echo 'OK: the Weir node ran up to the credential check.'; fi
+
+      - name: n8n log
+        if: always()
+        run: |
+          echo '--- lines mentioning weir or error ---'
+          docker logs n8n 2>&1 | grep -i -E 'weir|error' | tail -40 || true
+          echo '--- last 60 lines ---'
+          docker logs n8n 2>&1 | tail -60

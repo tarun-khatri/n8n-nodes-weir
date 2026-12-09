@@ -1,16 +1,18 @@
 #!/bin/sh
-# Waits until n8n serves its node list as JSON. /healthz already answers while database migrations
-# are still running (and /types/nodes.json then returns "n8n is starting up. Please wait"), so it is
-# not enough. Restarting n8n before this passes interrupts the migrations.
+# Waits until the n8n container has printed "Editor is now accessible via" N times. n8n prints it
+# once startup is complete; `docker logs` keeps the lines from before a restart, so pass 2 after
+# one restart. /healthz is not enough: it answers while database migrations are still running.
+#
+# Usage, on the runner: sh .github/n8n-wait-ready.sh 1
 set -u
-PROBE="${RUNNER_TEMP:-/tmp}/n8n-nodes-probe.json"
+WANT="${1:-1}"
 for i in $(seq 1 240); do
-	if curl -sf http://localhost:5678/types/nodes.json -o "$PROBE" 2>/dev/null &&
-		jq -e 'type == "array" or type == "object"' "$PROBE" >/dev/null 2>&1; then
+	COUNT=$(docker logs n8n 2>&1 | grep -c 'Editor is now accessible via' || true)
+	if [ "${COUNT:-0}" -ge "$WANT" ]; then
 		echo "n8n ready after about $((i * 2)) s"
 		exit 0
 	fi
 	sleep 2
 done
-echo "::error::n8n was not ready after 8 minutes"
+echo "::error::n8n did not finish starting within 8 minutes"
 exit 1
