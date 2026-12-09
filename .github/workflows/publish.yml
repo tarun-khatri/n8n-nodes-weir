@@ -1,0 +1,54 @@
+# Publishes n8n-nodes-weir to npm with a provenance statement. n8n only verifies community nodes
+# published from GitHub Actions with provenance, so never publish this package from a laptop.
+#
+# Manual on purpose: run it from the Actions tab ("Publish" > "Run workflow") after bumping the
+# version in package.json and adding a CHANGELOG entry.
+#
+# Authentication, in order of preference:
+#   1. npm Trusted Publishing (OIDC): on npmjs.com, package settings > Trusted Publisher >
+#      GitHub Actions, repository tarun-khatri/n8n-nodes-weir, workflow publish.yml. No secret.
+#   2. If npm will not let you add a trusted publisher before the package exists, add a granular
+#      npm token (publish rights for this package only) as the NPM_TOKEN secret for the first
+#      release, then set up option 1 and delete the secret.
+
+name: Publish
+
+on:
+  workflow_dispatch:
+
+jobs:
+  publish:
+    name: Publish to npm
+    runs-on: ubuntu-latest
+
+    permissions:
+      # Required to mint the OIDC token used for trusted publishing and provenance.
+      id-token: write
+      contents: read
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          registry-url: 'https://registry.npmjs.org'
+          cache: 'npm'
+
+      - name: Use an npm that supports trusted publishing (11.5.1 or later)
+        run: npm install -g npm@latest
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Build
+        run: npm run build
+
+      - name: Publish with provenance
+        run: npm publish --provenance --access public
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

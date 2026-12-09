@@ -1,0 +1,18 @@
+{
+	"node": "n8n-nodes-weir.weirTrigger",
+	"nodeVersion": "1.0",
+	"codexVersion": "1.0",
+	"categories": ["Marketing & Content", "Analytics"],
+	"resources": {
+		"credentialDocumentation": [
+			{
+				"url": "https://github.com/tarun-khatri/n8n-nodes-weir#credentials"
+			}
+		],
+		"primaryDocumentation": [
+			{
+				"url": "https://github.com/tarun-khatri/n8n-nodes-weir#weir-trigger"
+			}
+		]
+	}
+}
