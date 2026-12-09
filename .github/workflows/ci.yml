@@ -44,8 +44,8 @@ jobs:
         env:
           RELEASE_MODE: 'true'
 
-  # Installs the packed package into the official n8n Docker image the way n8n documents a manual
-  # install (npm i inside ~/.n8n/nodes, then restart), and checks that n8n loads it.
+  # Installs the packed package into the official n8n Docker image the way n8n's own installer
+  # does (see .github/n8n-smoke-install.sh), restarts n8n, and checks that it loads and runs.
   n8n:
     name: Loads in n8n
     runs-on: ubuntu-latest
@@ -80,10 +80,13 @@ jobs:
           curl -sf http://localhost:5678/healthz
           echo; docker exec n8n n8n --version
 
+      # A bare `npm i` would also install the n8n-workflow peer dependency, whose native modules
+      # cannot build in the n8n image. n8n's installer strips peers first, so this does the same.
       - name: Install the package as a community node
         run: |
           TGZ=$(basename "$(ls "$RUNNER_TEMP"/pkg/n8n-nodes-weir-*.tgz)")
-          docker exec n8n sh -c "mkdir -p ~/.n8n/nodes && cd ~/.n8n/nodes && npm i /pkg/$TGZ"
+          docker cp .github/n8n-smoke-install.sh n8n:/tmp/n8n-smoke-install.sh
+          docker exec n8n sh /tmp/n8n-smoke-install.sh "/pkg/$TGZ"
           docker restart n8n
           sleep 5
           for i in $(seq 1 90); do curl -sf http://localhost:5678/healthz >/dev/null && break; sleep 2; done
