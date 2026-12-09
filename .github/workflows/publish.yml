@@ -42,13 +42,10 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Lint
-        run: npm run lint
-
-      - name: Build
-        run: npm run build
-
-      - name: Publish with provenance
-        run: npm publish --provenance --access public
+      # Inside GitHub Actions, `n8n-node release` runs lint and build, then `npm publish` with
+      # provenance (NPM_CONFIG_PROVENANCE=true) and RELEASE_MODE=true, which the package's
+      # prepublishOnly guard requires. A plain `npm publish` is refused by that guard.
+      - name: Lint, build and publish with provenance
+        run: npm run release
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

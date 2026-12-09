@@ -66,8 +66,8 @@ credits; set a **Limit** when you do not need everything.
 
 ## Compatibility
 
-Built with the n8n node CLI against n8n 1.x and 2.x. Uses only n8n's built-in HTTP helpers and has no
-runtime dependencies.
+Built with n8n's community node CLI. Uses only n8n's built-in HTTP helpers and has no runtime
+dependencies.
 
 ## Resources
 
