@@ -11,6 +11,9 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -18,6 +21,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # Same Node and npm as the Publish workflow, so this job rehearses it.
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
@@ -32,3 +36,81 @@ jobs:
 
       - name: Run build
         run: 'npm run build'
+
+      # What `npm run release` does in the Publish workflow, minus the upload: the prepublishOnly
+      # guard passes with RELEASE_MODE, and npm packs exactly the files that would ship.
+      - name: Publish dry run
+        run: npm publish --dry-run
+        env:
+          RELEASE_MODE: 'true'
+
+  # Installs the packed package into the official n8n Docker image the way n8n documents a manual
+  # install (npm i inside ~/.n8n/nodes, then restart), and checks that n8n loads it.
+  n8n:
+    name: Loads in n8n
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 'lts/*'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: 'npm ci'
+
+      - name: Build and pack
+        run: |
+          npm run build
+          mkdir -p "$RUNNER_TEMP/pkg"
+          npm pack --pack-destination "$RUNNER_TEMP/pkg"
+          ls -la "$RUNNER_TEMP/pkg"
+
+      - name: Start n8n
+        run: |
+          docker run -d --name n8n -p 5678:5678 \
+            -e N8N_DIAGNOSTICS_ENABLED=false \
+            -e N8N_COMMUNITY_PACKAGES_ALLOW_TOOL_USAGE=true \
+            -v "$RUNNER_TEMP/pkg":/pkg:ro \
+            docker.n8n.io/n8nio/n8n:latest
+          for i in $(seq 1 90); do curl -sf http://localhost:5678/healthz >/dev/null && break; sleep 2; done
+          curl -sf http://localhost:5678/healthz
+          echo; docker exec n8n n8n --version
+
+      - name: Install the package as a community node
+        run: |
+          TGZ=$(basename "$(ls "$RUNNER_TEMP"/pkg/n8n-nodes-weir-*.tgz)")
+          docker exec n8n sh -c "mkdir -p ~/.n8n/nodes && cd ~/.n8n/nodes && npm i /pkg/$TGZ"
+          docker restart n8n
+          sleep 5
+          for i in $(seq 1 90); do curl -sf http://localhost:5678/healthz >/dev/null && break; sleep 2; done
+          curl -sf http://localhost:5678/healthz
+
+      - name: n8n lists the nodes and the credential
+        run: |
+          curl -sS -o nodes.json -w 'nodes.json HTTP %{http_code}, %{size_download} bytes\n' http://localhost:5678/types/nodes.json
+          curl -sS -o credentials.json -w 'credentials.json HTTP %{http_code}, %{size_download} bytes\n' http://localhost:5678/types/credentials.json
+          echo "Weir node types:"; jq -r '.[].name' nodes.json | grep '^n8n-nodes-weir\.' || true
+          echo "Weir credentials:"; jq -r '.[].name' credentials.json | grep -x 'weirApi' || true
+          jq -e 'map(.name) | index("n8n-nodes-weir.weir") != null' nodes.json
+          jq -e 'map(.name) | index("n8n-nodes-weir.weirTrigger") != null' nodes.json
+          jq -e 'map(.name) | index("weirApi") != null' credentials.json
+
+      # With no credential set, the Weir node must fail asking for one. "Unrecognized node type"
+      # would mean n8n did not load the package.
+      - name: A workflow with the Weir node runs up to the credential check
+        run: |
+          docker cp .github/n8n-smoke-workflow.json n8n:/tmp/weir-smoke.json
+          docker exec n8n n8n import:workflow --input=/tmp/weir-smoke.json
+          docker exec n8n n8n execute --id weirSmokeTest001 > execute.txt 2>&1 || true
+          cat execute.txt
+          if grep -qi 'unrecognized node type' execute.txt; then echo '::error::n8n did not load the Weir node'; exit 1; fi
+          if ! grep -qi 'credential' execute.txt; then echo '::error::Expected a missing-credential error from the Weir node'; exit 1; fi
+          echo 'OK: n8n ran the Weir node and stopped at the credential check.'
+
+      - name: n8n log
+        if: always()
+        run: docker logs n8n 2>&1 | tail -100

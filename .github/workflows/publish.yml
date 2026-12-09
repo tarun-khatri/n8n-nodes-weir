@@ -1,12 +1,14 @@
 # Publishes n8n-nodes-weir to npm with a provenance statement. n8n only verifies community nodes
 # published from GitHub Actions with provenance, so never publish this package from a laptop.
 #
-# Manual on purpose: run it from the Actions tab ("Publish" > "Run workflow") after bumping the
-# version in package.json and adding a CHANGELOG entry.
+# Follows the publish.yml that `n8n-node release --init-workflow` generates, with a manual trigger:
+# run it from the Actions tab ("Publish" > "Run workflow") after bumping the version in
+# package.json and adding a CHANGELOG entry. CI rehearses it on every push (same Node and npm,
+# lint, build, `npm publish --dry-run`) and loads the packed package into n8n.
 #
 # Authentication:
-#   First release (the package does not exist on npm yet, so no trusted publisher can be added):
-#     a granular npm token saved as the NPM_TOKEN secret, created with "Bypass two-factor
+#   First release: npm's docs add a trusted publisher from the package's settings page, which
+#     exists only once the package is published. So the first release uses a granular npm token saved as the NPM_TOKEN secret, created with "Bypass two-factor
 #     authentication" ticked, Permissions "Read and write (publish and stage)", Select Packages
 #     "All Packages", and the shortest expiry. Delete the secret and the token right after.
 #     npm plans to stop direct publishing with such tokens around January 2027.
@@ -37,14 +39,10 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '24'
-          registry-url: 'https://registry.npmjs.org'
+          # Same as CI and n8n's template. The npm bundled with current LTS Node (11.21.3 with
+          # Node 26.14 on 9 Dec 2026) supports trusted publishing, which needs 11.5.1 or later.
+          node-version: 'lts/*'
           cache: 'npm'
-
-      # npm 11, the line CI is green on (11.21.3 on 9 Dec 2026). Trusted publishing needs 11.5.1
-      # or later. npm 12 has not been tested with this package.
-      - name: Use npm 11
-        run: npm install -g npm@11
 
       - name: Install dependencies
         run: npm ci
@@ -52,7 +50,10 @@ jobs:
       # Inside GitHub Actions, `n8n-node release` runs lint and build, then `npm publish` with
       # provenance (NPM_CONFIG_PROVENANCE=true) and RELEASE_MODE=true, which the package's
       # prepublishOnly guard requires. A plain `npm publish` is refused by that guard.
+      # With an NPM_TOKEN secret, npm uses it; without one, npm uses trusted publishing (OIDC).
       - name: Lint, build and publish with provenance
-        run: npm run release
+        run: |
+          [ -n "$NPM_TOKEN" ] && npm config set //registry.npmjs.org/:_authToken "$NPM_TOKEN"
+          npm run release
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
