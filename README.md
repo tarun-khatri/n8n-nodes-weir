@@ -69,6 +69,10 @@ credits; set a **Limit** when you do not need everything.
 Built with n8n's community node CLI. Uses only n8n's built-in HTTP helpers and has no runtime
 dependencies.
 
+Tested with n8n 3.5.5 (Docker): n8n registers the Weir node, its AI tool version, the Weir Trigger
+and the Weir API credential. The "n8n smoke test" workflow in this repository repeats that check
+against the latest n8n image.
+
 ## Resources
 
 - [Weir API documentation](https://docs.weirapp.io)
