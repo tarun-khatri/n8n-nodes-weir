@@ -76,9 +76,8 @@ jobs:
             -e N8N_COMMUNITY_PACKAGES_ALLOW_TOOL_USAGE=true \
             -v "$RUNNER_TEMP/pkg":/pkg:ro \
             docker.n8n.io/n8nio/n8n:latest
-          for i in $(seq 1 90); do curl -sf http://localhost:5678/healthz >/dev/null && break; sleep 2; done
-          curl -sf http://localhost:5678/healthz
-          echo; docker exec n8n n8n --version
+          sh .github/n8n-wait-ready.sh
+          docker exec n8n n8n --version
 
       # A bare `npm i` would also install the n8n-workflow peer dependency, whose native modules
       # cannot build in the n8n image. n8n's installer strips peers first, so this does the same.
@@ -88,19 +87,20 @@ jobs:
           docker cp .github/n8n-smoke-install.sh n8n:/tmp/n8n-smoke-install.sh
           docker exec n8n sh /tmp/n8n-smoke-install.sh "/pkg/$TGZ"
           docker restart n8n
-          sleep 5
-          for i in $(seq 1 90); do curl -sf http://localhost:5678/healthz >/dev/null && break; sleep 2; done
-          curl -sf http://localhost:5678/healthz
+          sh .github/n8n-wait-ready.sh
 
       - name: n8n lists the nodes and the credential
         run: |
-          curl -sS -o nodes.json -w 'nodes.json HTTP %{http_code}, %{size_download} bytes\n' http://localhost:5678/types/nodes.json
-          curl -sS -o credentials.json -w 'credentials.json HTTP %{http_code}, %{size_download} bytes\n' http://localhost:5678/types/credentials.json
-          echo "Weir node types:"; jq -r '.[].name' nodes.json | grep '^n8n-nodes-weir\.' || true
-          echo "Weir credentials:"; jq -r '.[].name' credentials.json | grep -x 'weirApi' || true
-          jq -e 'map(.name) | index("n8n-nodes-weir.weir") != null' nodes.json
-          jq -e 'map(.name) | index("n8n-nodes-weir.weirTrigger") != null' nodes.json
-          jq -e 'map(.name) | index("weirApi") != null' credentials.json
+          curl -sf http://localhost:5678/types/nodes.json -o nodes.json
+          curl -sf http://localhost:5678/types/credentials.json -o credentials.json
+          # Accept either a list of descriptions or an object of them.
+          NODES=$(jq -r '(if type == "array" then . else [.[]] end) | .[] | objects | .name // empty' nodes.json)
+          CREDS=$(jq -r '(if type == "array" then . else [.[]] end) | .[] | objects | .name // empty' credentials.json)
+          echo "n8n lists $(echo "$NODES" | wc -l) node types and $(echo "$CREDS" | wc -l) credential types."
+          echo "Weir entries:"; echo "$NODES" | grep '^n8n-nodes-weir\.' || true; echo "$CREDS" | grep -x 'weirApi' || true
+          echo "$NODES" | grep -qx 'n8n-nodes-weir.weir' || { echo '::error::Weir node not loaded'; exit 1; }
+          echo "$NODES" | grep -qx 'n8n-nodes-weir.weirTrigger' || { echo '::error::Weir Trigger not loaded'; exit 1; }
+          echo "$CREDS" | grep -qx 'weirApi' || { echo '::error::Weir API credential not loaded'; exit 1; }
 
       # With no credential set, the Weir node must fail asking for one. "Unrecognized node type"
       # would mean n8n did not load the package.
