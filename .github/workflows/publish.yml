@@ -4,12 +4,17 @@
 # Manual on purpose: run it from the Actions tab ("Publish" > "Run workflow") after bumping the
 # version in package.json and adding a CHANGELOG entry.
 #
-# Authentication, in order of preference:
-#   1. npm Trusted Publishing (OIDC): on npmjs.com, package settings > Trusted Publisher >
-#      GitHub Actions, repository tarun-khatri/n8n-nodes-weir, workflow publish.yml. No secret.
-#   2. If npm will not let you add a trusted publisher before the package exists, add a granular
-#      npm token (publish rights for this package only) as the NPM_TOKEN secret for the first
-#      release, then set up option 1 and delete the secret.
+# Authentication:
+#   First release (the package does not exist on npm yet, so no trusted publisher can be added):
+#     a granular npm token saved as the NPM_TOKEN secret, created with "Bypass two-factor
+#     authentication" ticked, Permissions "Read and write (publish and stage)", Select Packages
+#     "All Packages", and the shortest expiry. Delete the secret and the token right after.
+#     npm plans to stop direct publishing with such tokens around January 2027.
+#   Later releases: npm Trusted Publishing (OIDC), no secret. On npmjs.com: package Settings >
+#     Trusted publishing > Add trusted publisher > GitHub Actions, user tarun-khatri, repository
+#     n8n-nodes-weir, workflow publish.yml, and allow "npm publish" (only staging is allowed by
+#     default). A new trusted publisher expires unless a publish uses it within 2 days, so add it
+#     only when the next version is ready to go.
 
 name: Publish
 
@@ -36,8 +41,10 @@ jobs:
           registry-url: 'https://registry.npmjs.org'
           cache: 'npm'
 
-      - name: Use an npm that supports trusted publishing (11.5.1 or later)
-        run: npm install -g npm@latest
+      # npm 11, the line CI is green on (11.21.3 on 9 Dec 2026). Trusted publishing needs 11.5.1
+      # or later. npm 12 has not been tested with this package.
+      - name: Use npm 11
+        run: npm install -g npm@11
 
       - name: Install dependencies
         run: npm ci
